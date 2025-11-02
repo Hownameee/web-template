@@ -1,3 +1,3 @@
-export type Result = { result: true };
+import { ObjectId } from "mongodb";
 
-export type User = { user_id: string; user_name: string; user_password: string; user_email: string; user_avatar: Uint8Array };
+export type User = { _id: ObjectId; uuid: string; username: string; password: string };

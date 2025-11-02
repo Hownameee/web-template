@@ -6,8 +6,7 @@ import { verify, hash } from "argon2";
 import { Controllers } from "../controllers";
 import * as helper from "./helper";
 import jwt, { JwtPayload } from "jsonwebtoken";
-import { User, Result } from "../../models/type";
-import { Query } from "../../models/models";
+import { MongoServerError } from "mongodb";
 
 Controllers.prototype.setAuthentication = function (res: Response, username: string) {
 	const token = jwt.sign({ username: username }, this.config.jwtSecret, { expiresIn: "24h" });
@@ -41,19 +40,17 @@ Controllers.prototype.handleSignout = async function (req: Request, res: Respons
 Controllers.prototype.handleSignin = async function (this: Controllers, req: Request, res: Response) {
 	try {
 		const data = fromBinary(LoginRequestSchema, req.body);
-		const result: Query<User> = await this.models.selectPasswordByUsername(data.username);
-
-		if (result.ok) {
-			if (!result.data) {
-				helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Username or password is incorrect" }));
-			} else if (await verify(result.data.user_password, data.password)) {
+		const result = await this.models.selectPasswordByUsername(data.username);
+		if (result) {
+			if (await verify(result, data.password)) {
 				this.setAuthentication(res, data.username);
 				helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.SUCCESS, message: "" }));
 			} else {
-				helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Username or password is incorrect" }));
+				helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Username or password is incorrect, please try again." }));
 			}
 			return;
 		}
+		helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Username or password is incorrect, please try again." }));
 	} catch (err) {
 		helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Internal server error, please try again." }));
 		this.logger(err, undefined);
@@ -72,18 +69,19 @@ Controllers.prototype.handleSignup = async function (req: Request, res: Response
 		}
 		const hashed = await hash(data.password);
 
-		const result: Query<Result> = await this.models.insertUser(data.username, hashed);
-		if (result.ok) {
+		const result = await this.models.insertUser(data.username, hashed);
+		if (result) {
 			this.setAuthentication(res, data.username);
 			helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.SUCCESS, message: "" }));
 			return;
 		}
-		if (result.err.message == "SQLITE_CONSTRAINT: UNIQUE constraint failed: user.user_name") {
-			helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Username was used, please try another one." }));
-			return;
-		}
-		throw result.err;
 	} catch (err) {
+		if (err instanceof MongoServerError) {
+			if (err.code === 11000) {
+				helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Username was used, please try another one." }));
+				return;
+			}
+		}
 		helper.sendProto(res, ResponseSchema, create(ResponseSchema, { status: Status.FAILED, message: "Internal server error, please try again." }));
 		this.logger(err, undefined);
 	}

@@ -5,9 +5,11 @@ import express from "express";
 import Config from "./config/config";
 import { Views } from "./views/view";
 
+let models: Models | null = null;
+
 async function main() {
 	const config: Config = new Config();
-	const models: Models = await openDB();
+	models = await openDB("mongodb://127.0.0.1:30000/?directConnection=true&serverSelectionTimeoutMS=2000&appName=mongosh+2.5.9");
 	const views: Views = new Views("src/views/gen");
 	const controllers = new Controllers(models, config);
 	const router = serveRoute(controllers, views);
@@ -20,3 +22,10 @@ async function main() {
 }
 
 main();
+
+process.on("SIGINT", async () => {
+	if (models) {
+		await models.close();
+	}
+	process.exit(0);
+});

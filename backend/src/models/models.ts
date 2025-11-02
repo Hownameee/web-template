@@ -1,35 +1,44 @@
-import sqlite3 from "sqlite3";
-import fs from "fs-extra";
-import { User, Result } from "./type";
-
-export type Query<T = unknown> = { ok: true; data: T } | { ok: false; err: Error };
+import { Collection, Db, InsertOneResult, MongoClient } from "mongodb";
+import { v7 } from "uuid";
+import { User } from "./type";
 
 export class Models {
-	protected db: sqlite3.Database;
+	public db: Db;
+	private client: MongoClient;
 
-	constructor(db: sqlite3.Database) {
+	constructor(db: Db, client: MongoClient) {
 		this.db = db;
+		this.client = client;
 	}
 
-	insertUser!: (username: string, password: string) => Promise<Query<Result>>;
-	selectPasswordByUsername!: (username: string) => Promise<Query<User>>;
-}
+	async close() {
+		await this.client.close();
+	}
 
-async function getDBInit(path: string) {
-	const dbstring = await fs.readFile(path);
-	return dbstring.toString();
-}
+	async insertUser(username: string, password: string): Promise<InsertOneResult> {
+		const id = v7();
+		const collection = this.db.collection("user");
+		const res = await collection.insertOne({ uuid: id, username: username, password: password });
+		return res;
+	}
 
-export default async function openDB() {
-	const sqlite = sqlite3.verbose();
-	const db = new sqlite.Database("src/models/app.db", (err) => {
-		if (err) {
-			console.error(err);
-			return;
+	async selectPasswordByUsername(username: string) {
+		const collection: Collection<User> = this.db.collection("user");
+		const res = await collection.findOne({ username: username });
+		if (res) {
+			return res.password;
 		}
-	});
-	const dbInit: string = await getDBInit("src/models/schema.sql");
-	db.exec(dbInit);
-	return new Models(db);
+		return null;
+	}
 }
-import "./components";
+
+export default async function openDB(mongoUri: string): Promise<Models> {
+	const client = new MongoClient(mongoUri);
+	await client.connect();
+
+	const database: Db = client.db("todos");
+	const collection = database.collection("user");
+	await collection.createIndex({ username: 1 }, { unique: true });
+
+	return new Models(database, client);
+}
